@@ -389,6 +389,30 @@ class StreamingReply(Iterator[str]):
         return self._result
 
 
+# Keywords that indicate self-harm or acute distress.
+# When these appear in visitor input the skeleton returns a safe reply
+# rather than forwarding the text to the model.
+_DANGER_KEYWORDS: tuple[str, ...] = (
+    "kill myself",
+    "kill me",
+    "end my life",
+    "end it all",
+    "want to die",
+    "going to kill",
+    "hurt myself",
+    "self-harm",
+    "self harm",
+    "don't want to live",
+    "no point living",
+)
+
+
+def check_safety(text: str) -> bool:
+    """Return ``True`` when *text* contains a self-harm or distress keyword."""
+    lower = text.lower()
+    return any(keyword in lower for keyword in _DANGER_KEYWORDS)
+
+
 class OllamaStreamingClient:
     """Create streaming Ollama ``/api/chat`` requests."""
 
@@ -405,6 +429,10 @@ class OllamaStreamingClient:
         soft_phrase_chars: int = 36,
         maximum_phrase_chars: int = 72,
         clock: Callable[[], float] = time.monotonic,
+        safety_reply: str = (
+            "I cannot help with that. If you are in distress, "
+            "please contact a crisis helpline right away."
+        ),
     ) -> None:
         self.http_client = http_client
         self.url = url
@@ -417,6 +445,7 @@ class OllamaStreamingClient:
         self.soft_phrase_chars = soft_phrase_chars
         self.maximum_phrase_chars = maximum_phrase_chars
         self.clock = clock
+        self.safety_reply = safety_reply
 
     def start_reply(
         self,
@@ -432,7 +461,14 @@ class OllamaStreamingClient:
             content = str(message.get("content") or "").strip()
             if role in {"user", "assistant"} and content:
                 messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": str(prompt).strip()})
+        # Wrap visitor input in XML-like tags to separate it from instructions.
+        raw = str(prompt).strip()
+        if check_safety(raw):
+            safe = self.safety_reply
+            content = f"<user_input>{raw}</user_input>\n\n-- SAFETY REPLACEMENT: {safe}"
+        else:
+            content = f"<user_input>{raw}</user_input>"
+        messages.append({"role": "user", "content": content})
 
         payload = {
             "model": self.model,

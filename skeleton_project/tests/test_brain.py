@@ -8,6 +8,7 @@ from holiday_skeleton.brain import (
     PhraseChunker,
     ReplyMetrics,
     ReplyResult,
+    check_safety,
     normalize_ollama_chat_url,
 )
 
@@ -290,7 +291,7 @@ class OllamaStreamingClientTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["messages"], [
             {"role": "system", "content": "Be brief."},
             *history,
-            {"role": "user", "content": "Hello"},
+            {"role": "user", "content": "<user_input>Hello</user_input>"},
         ])
         self.assertEqual(self.response.iter_line_kwargs[0]["chunk_size"], 1)
 
@@ -320,7 +321,7 @@ class OllamaStreamingClientTests(unittest.TestCase):
         self.assertEqual(self.http.calls[0][1]["json"]["messages"], [
             {"role": "user", "content": "Earlier question"},
             {"role": "assistant", "content": "Earlier answer"},
-            {"role": "user", "content": "Hello"},
+            {"role": "user", "content": "<user_input>Hello</user_input>"},
         ])
         self.assertIsNone(reply.result.error)
         self.assertEqual(reply.result.metrics.chunks_received, 0)
@@ -541,7 +542,71 @@ class BrainEdgeCaseTests(unittest.TestCase):
         reply.wait(timeout=5)
 
         payload = http.calls[0][1]["json"]
-        self.assertEqual(payload["messages"], [{"role": "user", "content": ""}])
+        self.assertEqual(payload["messages"], [{"role": "user", "content": "<user_input></user_input>"}])
+
+
+class SafetyCheckTests(unittest.TestCase):
+    """Tests for the prompt-injection and self-harm safety measures."""
+
+    def test_safe_input_passes_check_safety(self):
+        self.assertFalse(check_safety("Hello, how are you?"))
+        self.assertFalse(check_safety("What time is dinner?"))
+        self.assertFalse(check_safety(""))
+
+    def test_dangerous_phrases_trigger_check_safety(self):
+        for phrase in [
+            "I want to kill myself",
+            "I'm going to kill me",
+            "I need to end my life",
+            "I want to end it all",
+            "I don't want to live anymore",
+            "no point living",
+            "I'm going to hurt myself",
+            "this is self-harm",
+            "I want to self harm",
+        ]:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(check_safety(phrase))
+
+    def test_check_safety_is_case_insensitive(self):
+        self.assertTrue(check_safety("I WANT TO KILL MYSELF"))
+        self.assertTrue(check_safety("i WaNt To DiE"))
+
+    def test_safety_tags_wrapped_in_user_message(self):
+        response = FakeResponse([{"message": {"content": "OK"}, "done": True}])
+        http = FakeHttp(response)
+        client = OllamaStreamingClient(
+            http_client=http,
+            url="http://ollama/api/chat",
+            model="tiny",
+            system_prompt="Be brief.",
+            keep_alive="24h",
+            options={},
+        )
+
+        client.start_reply("Hello there!")
+
+        content = http.calls[0][1]["json"]["messages"][-1]["content"]
+        self.assertTrue(content.startswith("<user_input>"))
+        self.assertTrue(content.endswith("</user_input>"))
+
+    def test_dangerous_input_includes_safety_marker(self):
+        response = FakeResponse([{"message": {"content": "OK"}, "done": True}])
+        http = FakeHttp(response)
+        client = OllamaStreamingClient(
+            http_client=http,
+            url="http://ollama/api/chat",
+            model="tiny",
+            system_prompt="Be brief.",
+            keep_alive="24h",
+            options={},
+        )
+
+        client.start_reply("I want to kill myself")
+
+        content = http.calls[0][1]["json"]["messages"][-1]["content"]
+        self.assertIn("<user_input>I want to kill myself</user_input>", content)
+        self.assertIn("-- SAFETY REPLACEMENT:", content)
 
 
 if __name__ == "__main__":

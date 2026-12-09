@@ -278,7 +278,7 @@ class StreamingChatDecisionTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["messages"], [
             {"role": "system", "content": "Be brief."},
             *history,
-            {"role": "user", "content": "Hello"},
+            {"role": "user", "content": "<user_input>Hello</user_input>"},
         ])
         # Token-level latency needs a small chunk size on localhost.
         self.assertEqual(self.response.iter_line_kwargs[0]["chunk_size"], 1)
@@ -321,7 +321,7 @@ class StreamingChatDecisionTests(unittest.TestCase):
         self.assertEqual(self.http.calls[0][1]["json"]["messages"], [
             {"role": "user", "content": "Earlier question"},
             {"role": "assistant", "content": "Earlier answer"},
-            {"role": "user", "content": "Hello"},
+            {"role": "user", "content": "<user_input>Hello</user_input>"},
         ])
         self.assertIsNone(reply.result.error)
         self.assertEqual(reply.result.metrics.chunks_received, 0)
