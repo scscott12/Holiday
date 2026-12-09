@@ -88,7 +88,6 @@ class OllamaUrlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.validated_ollama_url("http://evil.example/api/chat")
 
-
     def test_command_failure_is_logged_with_command_id_and_journaled(self):
         message = SimpleNamespace(topic="holiday/skeleton/say/set", payload=b"hi")
         journal = mock.Mock()
@@ -96,6 +95,9 @@ class OllamaUrlTests(unittest.TestCase):
             runtime,
             _enqueue=mock.Mock(side_effect=RuntimeError("boom")),
             _event_journal_record=journal,
+            # The say rate limit keeps the time of the last accepted say in the module; start from "never"
+            # so this test neither depends on nor leaks into the others.
+            _say_last_accepted=float("-inf"),
         ):
             with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
                 runtime._on_message(None, None, message)
@@ -111,6 +113,7 @@ class OllamaUrlTests(unittest.TestCase):
         with mock.patch.multiple(
             runtime,
             _enqueue=enqueue,
+            _say_last_accepted=float("-inf"),
         ):
             with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
                 runtime._on_message(None, None, message)
