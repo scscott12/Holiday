@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Holiday Skeleton single-process runtime (Home Assistant ready)."""
-import os, time, json, queue, subprocess, random, threading, re, wave, signal, math
+import os, tempfile, time, json, queue, subprocess, random, threading, re, wave, signal, math
 from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -138,7 +138,8 @@ MODEL_PATH   = envs("MODEL_PATH", f"{USER_HOME}/models/vosk-en")
 PIPER_BIN    = envs("PIPER_BIN",  f"{USER_HOME}/bin/piper/piper")
 PIPER_MODEL  = envs("PIPER_MODEL",f"{USER_HOME}/piper/en-gb-alan-low.onnx")
 PIPER_CONFIG = envs("PIPER_CONFIG","").strip() or None
-TTS_WAV      = envs("TTS_WAV", "/tmp/tts.wav")
+# Default under systemd's private RuntimeDirectory, else a private (0700) mkdtemp dir; never a fixed /tmp path.
+TTS_WAV      = envs("TTS_WAV", os.path.join(os.environ.get("RUNTIME_DIRECTORY","").split(":")[0] or tempfile.mkdtemp(prefix="holiday-skeleton-"), "tts.wav"))
 TTS_FRAME_MS = float(envs("TTS_FRAME_MS","20"))
 AUDIO_INPUT_DEVICE = envs("AUDIO_INPUT_DEVICE","").strip() or None
 AUDIO_OUTPUT_DEVICE = envs("AUDIO_OUTPUT_DEVICE","").strip() or None
