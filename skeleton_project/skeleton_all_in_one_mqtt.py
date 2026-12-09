@@ -132,6 +132,9 @@ MQTT_CA_CERT = envs("MQTT_CA_CERT", "").strip() or None
 MQTT_CERTFILE= envs("MQTT_CERTFILE", "").strip() or None
 MQTT_KEYFILE = envs("MQTT_KEYFILE", "").strip() or None
 MQTT_MAX_PAYLOAD_BYTES = bounded_env_int("MQTT_MAX_PAYLOAD_BYTES",4096,64,65536)
+SAY_MAX_CHARS = bounded_env_int("SAY_MAX_CHARS",300,1,4096)
+SAY_MIN_INTERVAL_SEC = float(envs("SAY_MIN_INTERVAL_SEC","2.0"))
+_say_last_accepted = float("-inf")
 MQTT_BASE    = f"holiday/{DEVICE_NAME}"
 
 MODEL_PATH   = envs("MODEL_PATH", f"{USER_HOME}/models/vosk-en")
@@ -249,7 +252,14 @@ BARGE_IN_PARTIAL_CONFIRMATIONS = int(envs("BARGE_IN_PARTIAL_CONFIRMATIONS","2"))
 BARGE_IN_CAPTURE_RATE = int(envs("BARGE_IN_CAPTURE_RATE","44100"))
 BARGE_IN_REQUIRE_WAKE_WORD = envs("BARGE_IN_REQUIRE_WAKE_WORD","0").strip().lower() in ("1","true","yes","on")
 
-OLLAMA_URL   = normalize_ollama_chat_url(envs("OLLAMA_CHAT_URL",envs("OLLAMA_URL","http://127.0.0.1:11434/api/chat")))
+def validated_ollama_url(url,allowed_hosts=()):
+    """Accept only loopback or explicitly allow-listed hosts; raise ValueError otherwise."""
+    host=(urlsplit(url).hostname or "").lower()
+    if host in ("localhost","::1") or host.startswith("127.") or host in {h.lower() for h in allowed_hosts}:
+        return url
+    raise ValueError(f"OLLAMA_CHAT_URL host {host!r} is not loopback or in OLLAMA_ALLOWED_HOSTS")
+
+OLLAMA_URL   = validated_ollama_url(normalize_ollama_chat_url(envs("OLLAMA_CHAT_URL",envs("OLLAMA_URL","http://127.0.0.1:11434/api/chat"))),env_words("OLLAMA_ALLOWED_HOSTS",""))
 OLLAMA_MODEL = envs("OLLAMA_MODEL","qwen2.5:0.5b")
 KEEP_ALIVE   = envs("KEEP_ALIVE","24h")
 OLLAMA_TIMEOUT = (3, 30)
@@ -937,20 +947,36 @@ def _on_message(client,userdata,msg):
         return
     if t.endswith("/scene/stop/set"): _enqueue(EventKind.STOP_SCENE); return
     if t.endswith("/say/set"):
-        if p: _enqueue(EventKind.SAY,p)
+        global _say_last_accepted
+        if not p: return
+        if len(p)>SAY_MAX_CHARS:
+            _event_journal_record("mqtt","command_rejected","warning","mqtt",f"say text over {SAY_MAX_CHARS} characters")
+            return
+        now=time.monotonic()
+        if now-_say_last_accepted<SAY_MIN_INTERVAL_SEC:
+            _event_journal_record("mqtt","command_rejected","warning","mqtt","say requests too frequent")
+            return
+        _say_last_accepted=now
+        _enqueue(EventKind.SAY,p)
         return
     if t.endswith("/motion/trigger/set"): _enqueue(EventKind.TRIGGER,source="mqtt"); return
     if t.endswith("/eyes/dim/set"):
         try: v=float(p); v=v/100.0 if v>1.0 else v; _enqueue(EventKind.SET_EYES_DIM,v)
-        except: pass; return
+        except ValueError:
+            _event_journal_record("mqtt","command_rejected","warning","mqtt",f"invalid numeric value on {t}")
+            return
     if t.endswith("/eyes/full/set"):
         try: v=float(p); v=v/100.0 if v>1.0 else v; _enqueue(EventKind.SET_EYES_FULL,v)
-        except: pass; return
+        except ValueError:
+            _event_journal_record("mqtt","command_rejected","warning","mqtt",f"invalid numeric value on {t}")
+            return
     if t.endswith("/blink/set"): _enqueue(EventKind.BLINK); return
     if t.endswith("/flicker/set"): _enqueue(EventKind.FLICKER); return
     if t.endswith("/volume/set"):
         try: v=float(p); v=v/100.0 if v>2.0 else v; _enqueue(EventKind.SET_VOLUME,v)
-        except: pass; return
+        except ValueError:
+            _event_journal_record("mqtt","command_rejected","warning","mqtt",f"invalid numeric value on {t}")
+            return
     if t.endswith("/motion/enabled/set"): _enqueue(EventKind.SET_MOTION_ENABLED,p); return
     if t.endswith("/idle_life/enabled/set"): _enqueue(EventKind.SET_IDLE_LIFE_ENABLED,p); return
     if t.endswith("/night_mode/set"): _enqueue(EventKind.SET_NIGHT_MODE,p); return
@@ -1283,8 +1309,16 @@ def _finish_barge_in_monitor(monitor):
 def _legacy_speak_with_jaw(text:str,stop_event=None):
     """Compatibility path for installs that have not added piper-tts yet."""
     if stop_event is not None and stop_event.is_set(): return
+    fd,wav_path=tempfile.mkstemp(prefix="tts-",suffix=".wav",dir=os.path.dirname(TTS_WAV) or None)
+    os.close(fd)
+    try: _legacy_speak_wav(text,stop_event,wav_path)
+    finally:
+        try: os.unlink(wav_path)
+        except OSError: pass
+
+def _legacy_speak_wav(text:str,stop_event,wav_path):
     try:
-        p=subprocess.Popen([PIPER_BIN,"-m",PIPER_MODEL,"-f",TTS_WAV,"-q"],stdin=subprocess.PIPE,text=True,
+        p=subprocess.Popen([PIPER_BIN,"-m",PIPER_MODEL,"-f",wav_path,"-q"],stdin=subprocess.PIPE,text=True,
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         p.stdin.write(text)
         p.stdin.close()
@@ -1304,11 +1338,11 @@ def _legacy_speak_with_jaw(text:str,stop_event=None):
             jaw_chatter_fallback(text,stop_event)
         return
     if stop_event is not None and stop_event.is_set(): return
-    _amplify_wav_inplace(TTS_WAV,_speech_volume())
-    env=jaw_env_from_wav(TTS_WAV)
+    _amplify_wav_inplace(wav_path,_speech_volume())
+    env=jaw_env_from_wav(wav_path)
     try:
         player=subprocess.Popen(
-            ["aplay","-q",TTS_WAV],
+            ["aplay","-q",wav_path],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
