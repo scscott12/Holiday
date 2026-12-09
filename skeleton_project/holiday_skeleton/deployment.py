@@ -588,7 +588,9 @@ class ReleaseDeployer:
             self.paths.state_directory.mkdir(parents=True, exist_ok=True)
             self.paths.deployment_state.mkdir(parents=True, exist_ok=True)
             self.paths.backups.mkdir(parents=True, exist_ok=True)
-            os.chmod(self.paths.state_directory, 0o750)
+            # 0o750 is deliberate: this is a directory (owner rwx, group r-x, no
+            # world access), matching StateDirectoryMode=0750 in the systemd unit.
+            os.chmod(self.paths.state_directory, 0o750)  # nosec B103
             os.chmod(self.paths.deployment_state, 0o700)
             os.chmod(self.paths.backups, 0o700)
         except OSError as error:
