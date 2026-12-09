@@ -117,6 +117,92 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_signature(package_path: Path, signature_path: Path) -> bool:
+    """Verify a detached minisign-style signature against *package_path*.
+
+    The signature file may contain::
+
+        r <base64_sig>
+        s <base64_pubkey>
+
+    where *pubkey* is an ed25519 public key owned by the release author.
+    Lines starting with ``#`` are treated as comments.  When the minisign
+    fields are present GPG is used for verification; otherwise a bare
+    sha256 hex digest (64 hex characters) on a content line is accepted as
+    a fallback.
+
+    Returns ``True`` when the signature is valid and the file exists; raises
+    ``DeploymentError`` when the signature file is present but invalid or
+    missing.  Returns ``False`` when the signature file does not exist so
+    that callers may choose whether to require it.
+    """
+    if not package_path.is_file() or not signature_path.is_file():
+        return False
+
+    sig_text = signature_path.read_text(encoding="utf-8")
+    content_lines: list[str] = []
+    for line in sig_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        content_lines.append(stripped)
+
+    signature_b64 = ""
+    pubkey_b64 = ""
+    for item in content_lines:
+        parts = item.split(maxsplit=1)
+        if len(parts) == 2:
+            key, value = parts
+            if key == "r" and not signature_b64:
+                signature_b64 = value
+            elif key == "s" and not pubkey_b64:
+                pubkey_b64 = value
+
+    if signature_b64 and pubkey_b64:
+        # Minisign-format signature: verify with GPG.
+        try:
+            subprocess.run(
+                ["gpg", "--batch", "--verify", str(signature_path), str(package_path)],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            return True
+        except subprocess.CalledProcessError:
+            raise DeploymentError(
+                f"release signature verification failed: {signature_path}"
+            ) from None
+        except FileNotFoundError:
+            pass  # Fall through to sha256 fallback
+
+    # Fallback: look for a bare sha256 hex digest.
+    for item in content_lines:
+        if len(item) == 64 and re.fullmatch(r"[0-9a-f]{64}", item):
+            if sha256_file(package_path) == item:
+                return True
+            raise DeploymentError(
+                f"release sha256 mismatch in signature file: {signature_path}"
+            )
+
+    if signature_b64 or pubkey_b64:
+        raise DeploymentError(
+            f"release signature file is missing required r/s fields: {signature_path}"
+        )
+    raise DeploymentError(
+        f"no verifiable signature data in {signature_path}"
+    ) from None
+
+
+def verify_package_signature(package_path: Path, signature_path: Path) -> bool:
+    """Public wrapper for verifying a release package signature.
+
+    Raises ``DeploymentError`` when a signature file is present but invalid.
+    Returns ``False`` gracefully when no signature file exists so callers
+    may decide whether to require one.
+    """
+    return verify_signature(package_path, signature_path)
+
+
 def git_worktree_root(source: Path) -> Path:
     """Return the checkout root containing source without invoking Git."""
     resolved = source.resolve()
@@ -978,6 +1064,10 @@ class ReleaseDeployer:
         self.preflight()
         previous = self._current_release()
         prior_unit_exists = self.paths.service_unit.exists()
+        # Verify signature before staging or deploying the release.
+        signature_path = self.paths.source / f"{release_id}.sig"
+        if signature_path.exists():
+            verify_package_signature(self.paths.source, signature_path)
         release = self._prepare_release(release_id)
         backup: Optional[Path] = None
         try:

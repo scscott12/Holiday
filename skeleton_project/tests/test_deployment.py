@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import stat
@@ -17,6 +18,8 @@ from holiday_skeleton.deployment import (
     SAFE_RUNTIME_DEPENDENCY_MODULES,
     SystemdManager,
     _copy_path_metadata,
+    verify_package_signature,
+    verify_signature,
     validate_runtime_dependencies,
     validate_release_id,
 )
@@ -797,6 +800,99 @@ class SystemdManagerTests(unittest.TestCase):
         with mock.patch.object(manager, "run", side_effect=results):
             with self.assertRaisesRegex(DeploymentError, "no running main process"):
                 manager.start_and_verify(timeout=120, settle_seconds=0)
+
+
+class SignatureVerificationTests(unittest.TestCase):
+    """Tests for release signature verification before deployment."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def _write_package(self, content: bytes = b"hello release") -> Path:
+        package = self.root / "release.tar.gz"
+        package.write_bytes(content)
+        return package
+
+    def test_missing_signature_file_returns_false(self):
+        package = self._write_package()
+        sig_path = self.root / "release.sig"
+        self.assertFalse(sig_path.exists())
+        self.assertFalse(verify_signature(package, sig_path))
+        self.assertFalse(verify_package_signature(package, sig_path))
+
+    def test_missing_package_returns_false(self):
+        sig_path = self.root / "release.sig"
+        sig_path.write_text("r abc\ns pubkey\n", encoding="utf-8")
+        self.assertFalse(verify_signature(Path("/no/such/file"), sig_path))
+
+    def test_sha256_fallback_valid_match(self):
+        package = self._write_package()
+        sha = hashlib.sha256(package.read_bytes()).hexdigest()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text(
+            f"# signed release\n\n{sha}\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(verify_signature(package, sig_path))
+
+    def test_sha256_fallback_mismatch_raises(self):
+        package = self._write_package()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text(
+            "0" * 64 + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(DeploymentError, "sha256 mismatch"):
+            verify_signature(package, sig_path)
+
+    def test_bad_format_raises(self):
+        package = self._write_package()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text("not a sig\n", encoding="utf-8")
+        with self.assertRaisesRegex(DeploymentError, "no verifiable signature"):
+            verify_signature(package, sig_path)
+
+    def test_no_gpg_fallback_sha256(self):
+        """When gpg is unavailable, fall back to sha256 verification."""
+        package = self._write_package()
+        sha = hashlib.sha256(package.read_bytes()).hexdigest()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text(
+            f"r fake_sig_b64\ns fake_pubkey_b64\n{sha}\n",
+            encoding="utf-8",
+        )
+        with mock.patch(
+            "holiday_skeleton.deployment.subprocess.run",
+            side_effect=FileNotFoundError("gpg not found"),
+        ):
+            self.assertTrue(verify_signature(package, sig_path))
+
+    def test_valid_gpg_signature(self):
+        """When GPG is available and succeeds, return True."""
+        package = self._write_package()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text("r sig\ns key\n", encoding="utf-8")
+        with mock.patch(
+            "holiday_skeleton.deployment.subprocess.run",
+            return_value=mock.Mock(returncode=0),
+        ):
+            self.assertTrue(verify_signature(package, sig_path))
+
+    def test_invalid_gpg_signature_raises(self):
+        """When GPG is available but fails, raise DeploymentError."""
+        package = self._write_package()
+        sig_path = self.root / "release.sig"
+        sig_path.write_text("r sig\ns key\n", encoding="utf-8")
+        with mock.patch(
+            "holiday_skeleton.deployment.subprocess.run",
+            side_effect=subprocess.CalledProcessError(1, ["gpg"]),
+        ):
+            with self.assertRaisesRegex(DeploymentError, "signature verification failed"):
+                verify_signature(package, sig_path)
 
 
 if __name__ == "__main__":
