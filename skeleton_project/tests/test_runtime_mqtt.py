@@ -96,6 +96,7 @@ class OllamaUrlTests(unittest.TestCase):
             runtime,
             _enqueue=mock.Mock(side_effect=RuntimeError("boom")),
             _event_journal_record=journal,
+            _say_last_accepted=float("-inf"),
         ):
             with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
                 runtime._on_message(None, None, message)
@@ -111,6 +112,7 @@ class OllamaUrlTests(unittest.TestCase):
         with mock.patch.multiple(
             runtime,
             _enqueue=enqueue,
+            _say_last_accepted=float("-inf"),
         ):
             with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
                 runtime._on_message(None, None, message)
