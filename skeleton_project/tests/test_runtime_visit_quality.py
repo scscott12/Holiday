@@ -7,9 +7,13 @@ import skeleton_all_in_one_mqtt as runtime
 
 
 class TranscriptNotificationTests(unittest.TestCase):
-    def _publish(self, utterances):
+    def _publish(self, utterances, publish=True):
         published = []
-        with mock.patch.object(runtime, "mqtt_pub", lambda t, p, retain=False: published.append((t, p))):
+        with mock.patch.multiple(
+            runtime,
+            mqtt_pub=lambda t, p, retain=False: published.append((t, p)),
+            TRANSCRIPT_PUBLISH=publish,
+        ):
             runtime._transcript_start()
             for role, text in utterances:
                 runtime._transcript_add(role, text)
@@ -22,6 +26,10 @@ class TranscriptNotificationTests(unittest.TestCase):
     def test_visitor_speech_is_included(self):
         published = dict(self._publish([("assistant", "Hi"), ("user", "trick or treat"), ("assistant", "Bye")]))
         self.assertIn('**Visitor**: "trick or treat"', published["transcript"])
+
+    def test_visitor_speech_is_not_published_unless_enabled(self):
+        self.assertFalse(runtime.TRANSCRIPT_PUBLISH)
+        self.assertEqual(self._publish([("user", "trick or treat")], publish=False), [])
 
     def test_long_transcript_is_shortened_for_state_with_full_text_attribute(self):
         published = dict(self._publish([("user", "x" * 400)]))
