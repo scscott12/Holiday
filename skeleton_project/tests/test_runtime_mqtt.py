@@ -45,5 +45,37 @@ class MqttSecurityTests(unittest.TestCase):
         journal.assert_called_once()
 
 
+    def test_command_failure_is_logged_with_command_id_and_journaled(self):
+        message = SimpleNamespace(topic="holiday/skeleton/say/set", payload=b"hi")
+        journal = mock.Mock()
+        with mock.patch.multiple(
+            runtime,
+            _enqueue=mock.Mock(side_effect=RuntimeError("boom")),
+            _event_journal_record=journal,
+        ):
+            with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
+                runtime._on_message(None, None, message)
+
+        self.assertTrue(all("[cmd " in line for line in logs.output))
+        self.assertTrue(any("failed" in line for line in logs.output))
+        journal.assert_called_once()
+        self.assertEqual(journal.call_args.args[1], "command_failed")
+
+    def test_successful_command_is_logged_with_command_id(self):
+        message = SimpleNamespace(topic="holiday/skeleton/say/set", payload=b"hello")
+        enqueue = mock.Mock()
+        with mock.patch.multiple(
+            runtime,
+            _enqueue=enqueue,
+        ):
+            with self.assertLogs("holiday_skeleton.mqtt", level="INFO") as logs:
+                runtime._on_message(None, None, message)
+
+        self.assertEqual(enqueue.call_count, 1)
+        self.assertEqual(len(logs.output), 2)
+        self.assertTrue(any("[cmd " in line and "received" in line for line in logs.output))
+        self.assertTrue(any("[cmd " in line and "handled" in line for line in logs.output))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Holiday Skeleton single-process runtime (Home Assistant ready)."""
-import os, tempfile, time, json, queue, subprocess, random, threading, re, wave, signal, math
+import os, tempfile, time, json, queue, logging, uuid, subprocess, random, threading, re, wave, signal, math
 from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -881,11 +881,34 @@ def _calibration_mqtt_command(topic,payload):
     _record_calibration_result("error",f"unknown calibration topic {suffix}")
     return True
 
+_mqtt_log=logging.getLogger("holiday_skeleton.mqtt")
+
 def _on_message(client,userdata,msg):
+    """Handle one MQTT command, logging it under a unique command ID.
+
+    Payloads are never logged because they may contain visitor text.
+    """
+    command_id=uuid.uuid4().hex[:8]
+    _mqtt_log.info("[cmd %s] received topic=%s bytes=%d",command_id,msg.topic,len(msg.payload))
+    try:
+        _handle_mqtt_message(msg,command_id)
+    except Exception as error:
+        _mqtt_log.exception("[cmd %s] failed topic=%s",command_id,msg.topic)
+        try:
+            _event_journal_record(
+                "mqtt","command_failed","error","mqtt",
+                f"command {command_id} on {msg.topic} failed: {type(error).__name__}",
+            )
+        except Exception:
+            _mqtt_log.exception("[cmd %s] could not journal failure",command_id)
+        return
+    _mqtt_log.info("[cmd %s] handled",command_id)
+
+def _handle_mqtt_message(msg,command_id):
     if len(msg.payload)>MQTT_MAX_PAYLOAD_BYTES:
-        print(
-            f"[mqtt] rejected oversized payload on {msg.topic}: "
-            f"{len(msg.payload)} bytes"
+        _mqtt_log.warning(
+            "[cmd %s] rejected oversized payload on %s: %d bytes",
+            command_id,msg.topic,len(msg.payload),
         )
         _event_journal_record(
             "mqtt","command_rejected","warning","mqtt",
@@ -3997,6 +4020,7 @@ def _cleanup():
     except Exception: pass
 
 def main():
+    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s %(message)s")
     global controller,_runtime_ready
     _initialize_hardware()
     _init_health_monitor()
