@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Holiday Skeleton single-process runtime (Home Assistant ready)."""
-import os, tempfile, time, json, queue, logging, uuid, subprocess, random, threading, re, wave, signal, math
+import os, tempfile, time, json, hmac, queue, logging, uuid, subprocess, random, threading, re, wave, signal, math
 from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
@@ -124,13 +124,16 @@ def bounded_env_int(k,default,minimum,maximum):
 USER_HOME    = envs("HOME", "/home/pi")
 DEVICE_NAME  = envs("DEVICE_NAME", "skeleton")
 MQTT_HOST    = envs("MQTT_HOST", "<ipAddress>")
-MQTT_PORT    = int(envs("MQTT_PORT", "1883"))
 MQTT_USER    = envs("MQTT_USER", "<Username>")
 MQTT_PASS    = envs("MQTT_PASS", "")
-MQTT_TLS     = envs("MQTT_TLS", "0").strip().lower() in ("1","true","yes","on")
+# TLS is on unless MQTT_TLS=0, so the broker password and commands never cross the network in plain text by default.
+MQTT_TLS     = envs("MQTT_TLS", "1").strip().lower() in ("1","true","yes","on")
+MQTT_PORT    = int(envs("MQTT_PORT", "8883" if MQTT_TLS else "1883"))
 MQTT_CA_CERT = envs("MQTT_CA_CERT", "").strip() or None
 MQTT_CERTFILE= envs("MQTT_CERTFILE", "").strip() or None
 MQTT_KEYFILE = envs("MQTT_KEYFILE", "").strip() or None
+# Shared secret required by restart/set and maintenance unlock; empty refuses those commands.
+MQTT_COMMAND_TOKEN = envs("MQTT_COMMAND_TOKEN", "").strip()
 MQTT_MAX_PAYLOAD_BYTES = bounded_env_int("MQTT_MAX_PAYLOAD_BYTES",4096,64,65536)
 SAY_MAX_CHARS = bounded_env_int("SAY_MAX_CHARS",300,1,4096)
 SAY_MIN_INTERVAL_SEC = float(envs("SAY_MIN_INTERVAL_SEC","2.0"))
@@ -517,6 +520,8 @@ def _maintenance_stop_requested():
     )
 
 def mqtt_pub(topic,payload,retain=False):
+    # Error text can carry paths, addresses or credentials; redact it before it reaches subscribers.
+    if topic.endswith("last_error"): payload=sanitize_detail(payload)
     try:
         if mqttc: mqttc.publish(f"{MQTT_BASE}/{topic}",payload,retain=retain)
     except Exception as e: print("[mqtt publish]",e)
@@ -914,6 +919,20 @@ def _on_message(client,userdata,msg):
         return
     _mqtt_log.info("[cmd %s] handled",command_id)
 
+def _command_token_payload(payload):
+    """Split a JSON {"token":..,"value":..} command into (token, value); plain payloads carry no token."""
+    try: data=json.loads(payload)
+    except ValueError: return "",payload
+    if not isinstance(data,dict): return "",payload
+    return str(data.get("token") or ""),str(data.get("value") or "")
+
+def _command_token_valid(token):
+    if not MQTT_COMMAND_TOKEN: return False
+    return hmac.compare_digest(str(token).encode("utf-8"),MQTT_COMMAND_TOKEN.encode("utf-8"))
+
+def _reject_untokened_command(action):
+    _event_journal_record("mqtt","command_rejected","warning","mqtt",f"{action} needs a valid command token")
+
 def _handle_mqtt_message(msg,command_id):
     if len(msg.payload)>MQTT_MAX_PAYLOAD_BYTES:
         _mqtt_log.warning(
@@ -927,7 +946,16 @@ def _handle_mqtt_message(msg,command_id):
         return
     t=msg.topic; p=msg.payload.decode("utf-8","ignore").strip()
     if t.endswith("/maintenance/set"):
-        _request_maintenance_mode(p)
+        token,value=_command_token_payload(p)
+        # Locking is always allowed; unlocking also switches the safety lockout off, so it needs the token.
+        if _maintenance_value(value) is False and not _command_token_valid(token):
+            _reject_untokened_command("maintenance unlock")
+            _record_maintenance_result("rejected","maintenance unlock needs a valid command token")
+            return
+        _request_maintenance_mode(value)
+        return
+    if t.endswith("/restart/set") and not _command_token_valid(_command_token_payload(p)[0]):
+        _reject_untokened_command("restart")
         return
     if _calibration_mqtt_command(t,p):
         return
@@ -1059,6 +1087,8 @@ def _configure_mqtt_security(client):
             certfile=MQTT_CERTFILE,
             keyfile=MQTT_KEYFILE,
         )
+    else:
+        print("[mqtt] MQTT_TLS is off; credentials and commands are sent in plain text")
 
 def mqtt_connect():
     if mqttc is None: return
@@ -2444,10 +2474,12 @@ def _transcript_has_interaction():
     except Exception: return False
 
 HA_STATE_MAX=255
+# Visitor speech stays on the device unless the operator opts in to publishing transcripts over MQTT.
+TRANSCRIPT_PUBLISH=envs("TRANSCRIPT_PUBLISH","0").strip().lower() in ("1","true","yes","on")
 def _transcript_publish_and_clear():
     global _transcript
     try:
-        if _transcript and _transcript_has_interaction():
+        if TRANSCRIPT_PUBLISH and _transcript and _transcript_has_interaction():
             _transcript["endts"]=time.time()
             pretty=_transcript_pretty()
             if pretty:
