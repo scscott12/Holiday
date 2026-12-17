@@ -55,6 +55,16 @@ Clean discovery is published to topics under `homeassistant/…` with device nam
 
 MQTT discovery creates `text.skeleton_say`. Entering text there publishes it to `holiday/skeleton/say/set`. The files under `ha/` remain available if you prefer an `input_text` plus button workflow.
 
+### Commands that need the command token
+
+The discovered **Restart** button and the **Maintenance Mode** switch turned
+"off" send a plain payload, so the service refuses them unless they carry
+`MQTT_COMMAND_TOKEN` (see the systemd override below). Use the scripts in
+[ha/scripts_token_commands.yaml](ha/scripts_token_commands.yaml) instead
+(`skeleton_restart`, `skeleton_maintenance_off`, `skeleton_calibration_start`,
+`skeleton_calibration_save`). They publish payloads kept in Home Assistant's
+`secrets.yaml`, so the token never appears in a dashboard or in MQTT discovery.
+
 ### Example Lovelace (Dashboard) YAML
 ```yaml
 title: Skeleton
@@ -199,13 +209,16 @@ Create `/etc/systemd/system/holiday-skeleton.service.d/override.conf`:
 ```ini
 [Service]
 Environment="MQTT_HOST=<broker-ip>"
-Environment="MQTT_PORT=1883"
+Environment="MQTT_PORT=8883"
 Environment="MQTT_USER=<username>"
 Environment="MQTT_PASS=Your!Password"   # keep quotes if it contains !
-## Optional verified TLS; use the broker's TLS listener.
-# Environment="MQTT_TLS=1"
-# Environment="MQTT_PORT=8883"
-# Environment="MQTT_CA_CERT=/etc/ssl/certs/ca-certificates.crt"
+## TLS is on by default (MQTT_TLS=1, port 8883). MQTT_TLS=0 with port 1883
+## is only for a broker on a trusted home network.
+Environment="MQTT_TLS=1"
+Environment="MQTT_CA_CERT=/etc/ssl/certs/ca-certificates.crt"
+## Needed for Restart, turning Maintenance Mode off, and calibration start/save.
+## Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+Environment="MQTT_COMMAND_TOKEN=<long random value>"
 Environment="EYES_INVERT=0"
 Environment="EYES_LISTEN_FRAC=0.18"
 Environment="EYES_SPEAK_FRAC=1.0"
@@ -272,9 +285,14 @@ Environment="LLM_CONTEXT_TOKENS=512"
 
 The broker account authorizes every Home Assistant command, including speech
 and actuator actions. Limit it to the skeleton's own topic tree and discovery
-topics. `MQTT_TLS=1` enables certificate verification; optional client
-certificates use `MQTT_CERTFILE` and `MQTT_KEYFILE`. Do not expose plain MQTT
-port 1883 to the internet.
+topics. `MQTT_TLS=1` (the default) enables certificate verification on port
+8883; optional client certificates use `MQTT_CERTFILE` and `MQTT_KEYFILE`. Use
+`MQTT_TLS=0` and port 1883 only for a broker on a trusted home network, and
+never expose plain MQTT port 1883 to the internet.
+
+`MQTT_COMMAND_TOKEN` is a long random secret that the service requires for the
+riskier commands: Restart, turning Maintenance Mode off, and calibration
+start/save. If it is not set, those commands are always refused.
 
 Speech timing is split into three controls:
 

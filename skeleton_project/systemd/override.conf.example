@@ -1,13 +1,18 @@
 [Service]
 Environment="DEVICE_NAME=skeleton"
 Environment="MQTT_HOST=<ipAddress>"
-Environment="MQTT_PORT=1883"
+Environment="MQTT_PORT=8883"
 Environment="MQTT_USER=<Username>"
 Environment="MQTT_PASS=your!pass"
-# Enable TLS when the broker supports it. Port 8883 is conventional.
-# Environment="MQTT_TLS=1"
-# Environment="MQTT_PORT=8883"
-# Environment="MQTT_CA_CERT=/etc/ssl/certs/ca-certificates.crt"
+# TLS is on by default and uses the broker's TLS port (8883).
+# MQTT_TLS=0 with port 1883 is only for a broker on a trusted home network.
+Environment="MQTT_TLS=1"
+Environment="MQTT_CA_CERT=/etc/ssl/certs/ca-certificates.crt"
+# Needed for Restart, turning Maintenance Mode off, and calibration start/save.
+# Without it the service refuses those commands. Generate a value with:
+#   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+# Keep the same value in Home Assistant's secrets.yaml (see ha/scripts_token_commands.yaml).
+Environment="MQTT_COMMAND_TOKEN=<long random value>"
 
 Environment="EYES_INVERT=0"
 Environment="EYES_IDLE_FRAC=0.0"

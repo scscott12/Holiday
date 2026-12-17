@@ -44,6 +44,15 @@ pip install paho-mqtt
 ./publish_minimal_discovery.py
 
 # In HA: Settings → Devices & Services → MQTT → Check for new devices.
+#
+# MQTT uses TLS by default (MQTT_TLS=1, port 8883, MQTT_CA_CERT set). Use
+# MQTT_TLS=0 and port 1883 only for a broker on a trusted home network.
+# Set MQTT_COMMAND_TOKEN in the systemd override (see systemd/override.conf.example;
+# generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))").
+# Restart, turning Maintenance Mode off, and calibration start/save are refused
+# without it, so the discovered Restart button and Maintenance switch "off" will
+# not work on their own. Use the scripts in ha/scripts_token_commands.yaml, with
+# the token payloads stored in HA's secrets.yaml.
 
 ## 4) HA helpers (optional)
 # If you manage config in YAML, merge the two files then reload

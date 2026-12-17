@@ -21,6 +21,8 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
+import yaml
+
 from holiday_skeleton.personality import PersonalityLibrary
 from holiday_skeleton.scene import SceneLibrary
 
@@ -256,6 +258,40 @@ class TestDataFiles(unittest.TestCase):
                 entries = [line.strip() for line in data[key]]
                 self.assertTrue(all(entries), f"{key} has empty entries")
                 self.assertEqual(_duplicate_names(Counter(entries).items()), [])
+
+    def test_override_example_defaults_to_tls_and_names_command_token(self):
+        text = (ROOT / "systemd" / "override.conf.example").read_text()
+        for line in (
+            'Environment="MQTT_TLS=1"',
+            'Environment="MQTT_PORT=8883"',
+            'Environment="MQTT_CA_CERT=/etc/ssl/certs/ca-certificates.crt"',
+            'Environment="MQTT_COMMAND_TOKEN=<long random value>"',
+        ):
+            self.assertIn(line, text)
+        self.assertNotIn("1883\"", text)
+
+    def test_docs_mention_tls_default_and_command_token(self):
+        for name in ("README.md", "INSTALL.txt"):
+            text = (ROOT / name).read_text()
+            self.assertIn("MQTT_COMMAND_TOKEN", text, name)
+            self.assertIn("8883", text, name)
+            self.assertIn("scripts_token_commands.yaml", text, name)
+
+    def test_token_scripts_use_secret_payloads(self):
+        text = (ROOT / "ha" / "scripts_token_commands.yaml").read_text()
+        data = yaml.safe_load(text.replace("!secret ", ""))
+        topics = {
+            "skeleton_restart": "holiday/skeleton/restart/set",
+            "skeleton_maintenance_off": "holiday/skeleton/maintenance/set",
+            "skeleton_calibration_start": "holiday/skeleton/calibration/start/set",
+            "skeleton_calibration_save": "holiday/skeleton/calibration/save/set",
+        }
+        self.assertEqual(set(data), set(topics))
+        for name, topic in topics.items():
+            step = data[name]["sequence"][0]
+            self.assertEqual(step["action"], "mqtt.publish")
+            self.assertEqual(step["data"]["topic"], topic)
+            self.assertIn(f"payload: !secret {name}_payload", text)
 
 
 if __name__ == "__main__":
