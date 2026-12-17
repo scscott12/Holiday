@@ -1,0 +1,42 @@
+# Home Assistant scripts for skeleton commands that need MQTT_COMMAND_TOKEN.
+# The token lives only in secrets.yaml; never put it in a dashboard or in MQTT
+# discovery. Add these lines to secrets.yaml, substituting the value of
+# MQTT_COMMAND_TOKEN (from the systemd override) for <token>:
+#
+#   skeleton_restart_payload: '{"token": "<token>", "value": "1"}'
+#   skeleton_maintenance_off_payload: '{"token": "<token>", "value": "OFF"}'
+#   skeleton_calibration_start_payload: '{"token": "<token>", "value": "1"}'
+#   skeleton_calibration_save_payload: '{"token": "<token>", "value": "1"}'
+#
+# Merge this file into your scripts (or `script: !include scripts_token_commands.yaml`).
+skeleton_restart:
+  alias: Skeleton Restart Service
+  sequence:
+    - action: mqtt.publish
+      data:
+        topic: holiday/skeleton/restart/set
+        payload: !secret skeleton_restart_payload
+
+skeleton_maintenance_off:
+  alias: Skeleton Maintenance Mode Off
+  sequence:
+    - action: mqtt.publish
+      data:
+        topic: holiday/skeleton/maintenance/set
+        payload: !secret skeleton_maintenance_off_payload
+
+skeleton_calibration_start:
+  alias: Skeleton Calibration Start
+  sequence:
+    - action: mqtt.publish
+      data:
+        topic: holiday/skeleton/calibration/start/set
+        payload: !secret skeleton_calibration_start_payload
+
+skeleton_calibration_save:
+  alias: Skeleton Calibration Save
+  sequence:
+    - action: mqtt.publish
+      data:
+        topic: holiday/skeleton/calibration/save/set
+        payload: !secret skeleton_calibration_save_payload

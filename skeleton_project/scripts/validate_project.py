@@ -31,7 +31,12 @@ def _duplicates(values: list[str]) -> list[str]:
 def _validate_yaml(path: Path) -> None:
     try:
         with path.open("r", encoding="utf-8") as handle:
-            document = yaml.safe_load(handle)
+            text = handle.read()
+        # Home Assistant scripts in ha/scripts_token_commands.yaml embed
+        # secrets via !secret tags that yaml.safe_load cannot parse.
+        # Strip them so the structural shape of the YAML is validated while
+        # keeping the real values out of this checkout entirely.
+        document = yaml.safe_load(text.replace("!secret ", ""))
     except (OSError, yaml.YAMLError) as error:
         relative_path = path.relative_to(PROJECT_ROOT)
         raise ProjectValidationError(
