@@ -300,12 +300,16 @@ def _copy_tree_metadata(source: Path, destination: Path) -> None:
         _copy_path_metadata(source_entry, destination / relative)
 
 
+_SERVICE_USER_PATTERN = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+
+
 @dataclass(frozen=True)
 class DeploymentPaths:
     source: Path
     prefix: Path = Path("/opt/holiday-skeleton")
     state_directory: Path = Path("/var/lib/holiday-skeleton")
     service_unit: Path = Path("/etc/systemd/system/holiday-skeleton.service")
+    service_user: str = "pi"
 
     @property
     def releases(self) -> Path:
@@ -481,6 +485,7 @@ class ReleaseDeployer:
             prefix=paths.prefix.resolve(),
             state_directory=paths.state_directory.resolve(),
             service_unit=Path(os.path.abspath(paths.service_unit)),
+            service_user=paths.service_user,
         )
         self.systemd = systemd or SystemdManager()
         self.health_timeout = max(30.0, float(health_timeout))
@@ -911,6 +916,11 @@ class ReleaseDeployer:
         except OSError as error:
             raise DeploymentError(f"cannot read packaged systemd unit: {error}") from error
         text = text.replace("/opt/holiday-skeleton", str(self.paths.prefix))
+        user = self.paths.service_user
+        if user == "root" or not _SERVICE_USER_PATTERN.fullmatch(user):
+            raise DeploymentError(f"refusing to run the service as {user!r}")
+        text = re.sub(r"(?m)^User=.*$", lambda _: f"User={user}", text)
+        text = re.sub(r"(?m)^Group=.*$", lambda _: f"Group={user}", text)
         if "\x00" in text or "\r" in text:
             raise DeploymentError("packaged systemd unit contains unsafe characters")
         return text.encode("utf-8")

@@ -122,6 +122,11 @@ def parser() -> argparse.ArgumentParser:
         default=Path("/etc/systemd/system/holiday-skeleton.service"),
     )
     result.add_argument(
+        "--service-user",
+        default=os.environ.get("SUDO_USER"),
+        help="account the service runs as (default: SUDO_USER, the person who ran sudo)",
+    )
+    result.add_argument(
         "--lock-file",
         type=Path,
         default=DEFAULT_LOCK,
@@ -171,11 +176,18 @@ def main(arguments: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if not options.service_user:
+        print(
+            "Cannot tell which account should run the service; pass --service-user NAME.",
+            file=sys.stderr,
+        )
+        return 2
     paths = DeploymentPaths(
         source=options.source,
         prefix=options.prefix,
         state_directory=options.state_directory,
         service_unit=options.service_unit,
+        service_user=options.service_user,
     )
     deployer = ReleaseDeployer(
         paths,
