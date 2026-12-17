@@ -1,3 +1,5 @@
+import json
+import secrets
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -113,6 +115,74 @@ class RuntimeCalibrationTests(unittest.TestCase):
                 {"action": "set", "step": "jaw_rest", "value": 0.3},
             )
             self.assertEqual(runtime.JAW_REST_FRAC, 0.25)
+
+    def _calibration_message(self, action, payload):
+        return SimpleNamespace(
+            topic=f"holiday/skeleton/calibration/{action}/set",
+            payload=payload.encode("utf-8"),
+        )
+
+    def _send_gated(self, action, payload, configured):
+        with self.base_patch(
+            MQTT_COMMAND_TOKEN=configured,
+            _enqueue=mock.DEFAULT,
+            _event_journal_record=mock.DEFAULT,
+        ) as patched:
+            runtime._on_message(None, None, self._calibration_message(action, payload))
+            return (
+                patched["_enqueue"],
+                patched["_event_journal_record"],
+                runtime._calibration_last_result,
+                runtime._calibration_last_error,
+            )
+
+    def test_start_and_save_need_the_command_token(self):
+        good = secrets.token_hex(8)
+        wrong = json.dumps({"token": secrets.token_hex(8), "value": "1"})
+        for action in ("start", "save"):
+            for payload, configured in (
+                ("PRESS", good),
+                (wrong, good),
+                (json.dumps({"token": good, "value": "1"}), ""),
+                ("PRESS", ""),
+            ):
+                with self.subTest(action=action, payload=payload, configured=bool(configured)):
+                    enqueue, journal, result, error = self._send_gated(
+                        action, payload, configured
+                    )
+                    enqueue.assert_not_called()
+                    self.assertEqual(journal.call_args.args[1], "command_rejected")
+                    self.assertEqual(result, "rejected")
+                    self.assertEqual(
+                        error, f"calibration {action} needs a valid command token"
+                    )
+
+    def test_start_and_save_with_token_are_queued(self):
+        good = secrets.token_hex(8)
+        payload = json.dumps({"token": good, "value": "1"})
+        for action in ("start", "save"):
+            with self.subTest(action=action):
+                enqueue, _journal, result, _error = self._send_gated(
+                    action, payload, good
+                )
+                enqueue.assert_called_once_with(
+                    EventKind.CALIBRATION_COMMAND, {"action": action}
+                )
+                self.assertEqual(result, "ready")
+
+    def test_untokened_save_leaves_staged_values_unsaved(self):
+        session = session_with()
+        session.update(CalibrationStep.JAW_MAX, 0.85)
+        store = RecordingStore()
+        with self.base_patch(
+            _calibration_session=session,
+            _settings_store=store,
+            MQTT_COMMAND_TOKEN=secrets.token_hex(8),
+            _event_journal_record=mock.DEFAULT,
+        ):
+            runtime._on_message(None, None, self._calibration_message("save", "PRESS"))
+            self.assertEqual(store.saved, [])
+            self.assertTrue(runtime._calibration_session.active)
 
     def test_invalid_non_finite_mqtt_value_is_not_queued(self):
         message = SimpleNamespace(
