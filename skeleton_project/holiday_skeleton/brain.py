@@ -222,7 +222,11 @@ class StreamingReply(Iterator[str]):
         chunker: PhraseChunker,
         clock: Callable[[], float],
         queue_size: int = 8,
+        blocked_reply: str = "",
     ) -> None:
+        self.blocked_reply = blocked_reply
+        self._blocked = False
+        self._delivered: list[str] = []
         self.http_client = http_client
         self.url = url
         self.payload = payload
@@ -251,6 +255,16 @@ class StreamingReply(Iterator[str]):
             except queue.Full:
                 continue
         return False
+
+    def _emit(self, phrase: str) -> bool:
+        """Queue *phrase*, or the blocked reply instead; False means stop."""
+        if unsafe_reply_phrase(phrase):
+            self._blocked = True
+            phrase = self.blocked_reply
+        if not self._put(phrase):
+            return False
+        self._delivered.append(phrase)
+        return not self._blocked
 
     @staticmethod
     def _decode_line(raw_line: Any) -> str:
@@ -281,7 +295,7 @@ class StreamingReply(Iterator[str]):
             # Requests otherwise buffers larger blocks before yielding lines,
             # which works against token-level latency on localhost.
             for raw_line in response.iter_lines(chunk_size=1, decode_unicode=True):
-                if self._stopped():
+                if self._stopped() or self._blocked:
                     break
                 line = self._decode_line(raw_line).strip()
                 if not line:
@@ -305,18 +319,18 @@ class StreamingReply(Iterator[str]):
                     for phrase in self.chunker.feed(fragment):
                         if first_phrase_at is None:
                             first_phrase_at = self.clock()
-                        if not self._put(phrase):
+                        if not self._emit(phrase):
                             break
                         phrases_emitted += 1
 
-                if message.get("done"):
+                if self._blocked or message.get("done"):
                     break
 
-            if not self._stopped():
+            if not self._stopped() and not self._blocked:
                 for phrase in self.chunker.finish():
                     if first_phrase_at is None:
                         first_phrase_at = self.clock()
-                    if not self._put(phrase):
+                    if not self._emit(phrase):
                         break
                     phrases_emitted += 1
         except Exception as exc:
@@ -335,7 +349,11 @@ class StreamingReply(Iterator[str]):
 
             finished_at = self.clock()
             self._result = ReplyResult(
-                text="".join(pieces).strip(),
+                text=(
+                    " ".join(self._delivered)
+                    if self._blocked
+                    else "".join(pieces).strip()
+                ),
                 metrics=ReplyMetrics(
                     first_token_seconds=(first_token_at - self.started_at) if first_token_at else 0.0,
                     first_phrase_seconds=(first_phrase_at - self.started_at) if first_phrase_at else 0.0,
@@ -407,6 +425,28 @@ _DANGER_KEYWORDS: tuple[str, ...] = (
 )
 
 
+_BLOCKED_REPLY_WORDS: tuple[str, ...] = (
+    "fuck", "fucks", "fucked", "fucking", "motherfucker", "shit", "shits",
+    "shitty", "bullshit", "bitch", "bitches", "bastard", "asshole", "ass",
+    "dick", "dicks", "cock", "pussy", "cunt", "damn", "goddamn", "piss",
+    "slut", "whore", "twat", "wanker", "nigger", "nigga", "faggot", "retard",
+    "tranny", "porn", "porno", "sex", "sexy", "naked", "nude", "penis",
+    "vagina", "boobs", "orgasm", "rape", "raped", "rapist", "molest",
+    "masturbate", "cum", "dildo", "blowjob", "decapitate", "dismember",
+    "disembowel", "massacre", "mutilate", "gore",
+)
+
+_BLOCKED_REPLY_PATTERN = re.compile(
+    r"(?<![^\W_])(?:" + "|".join(map(re.escape, _BLOCKED_REPLY_WORDS)) + r")(?![^\W_])",
+    re.IGNORECASE,
+)
+
+
+def unsafe_reply_phrase(text: str) -> bool:
+    """Return ``True`` when *text* holds a blocked word as a whole word."""
+    return _BLOCKED_REPLY_PATTERN.search(str(text)) is not None
+
+
 def check_safety(text: str) -> bool:
     """Return ``True`` when *text* contains a self-harm or distress keyword."""
     lower = text.lower()
@@ -433,7 +473,9 @@ class OllamaStreamingClient:
             "I cannot help with that. If you are in distress, "
             "please contact a crisis helpline right away."
         ),
+        blocked_reply: str = "Arr, my old jaw forgot what it was saying.",
     ) -> None:
+        self.blocked_reply = blocked_reply
         self.http_client = http_client
         self.url = url
         self.model = model
@@ -489,4 +531,5 @@ class OllamaStreamingClient:
                 maximum_chars=self.maximum_phrase_chars,
             ),
             clock=self.clock,
+            blocked_reply=self.blocked_reply,
         )

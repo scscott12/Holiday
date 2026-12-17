@@ -280,8 +280,8 @@ PERSONALITY_VOLUME_MULTIPLIER = 1.0
 
 SYSTEM_PROMPT = (
     "You are a semi-retired pirate trying to act normal in modern times. "
-    "Be witty, chaotic, and playfully dramatic — a mix of trauma dumping and humor. "
-    "Use Gen Z slang naturally. One short sentence. Never curse."
+    "Be witty and playfully dramatic, and always family friendly. "
+    "One short sentence. Never curse."
 )
 LLM_FALLBACK_LINE = "Arrr, I be old and forgetful — say it again, matey!"
 PROMPTS_PATH = envs("PROMPTS_PATH", os.path.join(os.path.dirname(__file__), "prompts.json"))
