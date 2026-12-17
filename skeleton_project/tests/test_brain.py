@@ -10,6 +10,7 @@ from holiday_skeleton.brain import (
     ReplyResult,
     check_safety,
     normalize_ollama_chat_url,
+    unsafe_reply_phrase,
 )
 
 
@@ -611,3 +612,36 @@ class SafetyCheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplyFilterTests(unittest.TestCase):
+    @staticmethod
+    def _client(texts):
+        messages = [{"message": {"content": text}} for text in texts]
+        messages.append({"done": True})
+        response = FakeResponse(messages)
+        client = OllamaStreamingClient(
+            FakeHttp(response), "http://x/api/chat", "m", "sys", "5m", {},
+            minimum_phrase_chars=4, blocked_reply="Blocked.",
+        )
+        return client, response
+
+    def test_unsafe_reply_phrase_matching(self):
+        self.assertTrue(unsafe_reply_phrase("Well, SHIT!"))
+        self.assertTrue(unsafe_reply_phrase("what the (Fuck) now"))
+        self.assertFalse(unsafe_reply_phrase("A classy brass class."))
+
+    def test_blocked_phrase_is_replaced_and_stream_stops(self):
+        client, response = self._client(["Hello there, friend. ", "Oh shit, matey. ", "More text. "])
+        reply = client.start_reply("hi")
+        self.assertEqual(list(reply), ["Hello there, friend.", "Blocked."])
+        result = reply.wait(1.0)
+        self.assertEqual(result.text, "Hello there, friend. Blocked.")
+        self.assertIsNone(result.error)
+        self.assertTrue(response.closed)
+
+    def test_clean_reply_is_unchanged(self):
+        client, _ = self._client(["Hello there, friend. ", "Nice to meet you. "])
+        reply = client.start_reply("hi")
+        self.assertEqual(list(reply), ["Hello there, friend.", "Nice to meet you."])
+        self.assertEqual(reply.wait(1.0).text, "Hello there, friend. Nice to meet you.")
