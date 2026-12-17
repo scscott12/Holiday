@@ -14,6 +14,7 @@ variable is private to the Pi unless marked "non-secret". Values live in the sys
 | `MQTT_USER` | MQTT username (treat as private) | systemd override |
 | `MQTT_KEYFILE` | Path to TLS client private key | File on disk, path in override |
 | `MQTT_CERTFILE` | Path to TLS client certificate | File on disk, path in override |
+| `MQTT_COMMAND_TOKEN` | Shared secret the service requires in token-protected commands (for example calibration start and save); with it unset those commands are refused | systemd override (`Environment=`); the same value goes in the Home Assistant token scripts (`ha/scripts_token_commands.yaml`) |
 
 ## Connection and identity (private)
 
@@ -56,6 +57,11 @@ variable is private to the Pi unless marked "non-secret". Values live in the sys
 
 `NOTIFY_SOCKET`, `WATCHDOG_USEC`, `WATCHDOG_PID` (read in `holiday_skeleton/watchdog.py`), `LG_WD`,
 `PYTHONUNBUFFERED` (set in `systemd/holiday-skeleton.service`).
+
+## Set by sudo (read, not configured by the operator)
+
+`SUDO_USER` is the account that ran `sudo`. `scripts/deploy_release.py` uses it as the default for `--service-user`
+(the account the service runs as). Non-secret; sudo sets it, nothing is stored in the repo or the override.
 
 ## Other scripts
 
