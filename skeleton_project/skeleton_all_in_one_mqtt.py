@@ -856,6 +856,13 @@ def _calibration_mqtt_command(topic,payload):
         "save/set":"save",
         "cancel/set":"cancel",
     }
+    if suffix in ("start/set","save/set"):
+        action=actions[suffix]
+        token,_value=_command_token_payload(payload)
+        if not _command_token_valid(token):
+            _reject_untokened_command(f"calibration {action}")
+            _record_calibration_result("rejected",f"calibration {action} needs a valid command token")
+            return True
     if suffix in actions:
         _request_calibration_command(actions[suffix])
         return True
