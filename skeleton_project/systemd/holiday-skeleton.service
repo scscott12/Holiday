@@ -6,8 +6,8 @@ Wants=network-online.target
 [Service]
 Type=notify
 NotifyAccess=main
-User=scscott
-Group=scscott
+User=pi
+Group=pi
 StateDirectory=holiday-skeleton
 StateDirectoryMode=0750
 RuntimeDirectory=holiday-skeleton

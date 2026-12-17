@@ -99,25 +99,57 @@ class DeploymentTests(unittest.TestCase):
         )
         (self.source / "systemd" / "holiday-skeleton.service").write_text(
             "[Service]\n"
+            "User=scscott\n"
+            "Group=scscott\n"
             "WorkingDirectory=/opt/holiday-skeleton/current\n"
             "ExecStart=/opt/holiday-skeleton/current/venv/bin/python "
             "/opt/holiday-skeleton/current/skeleton_all_in_one_mqtt.py\n",
             encoding="utf-8",
         )
 
-    def _deployer(self, systemd=None):
+    def _deployer(self, systemd=None, service_user="pi"):
         return TestReleaseDeployer(
             DeploymentPaths(
                 source=self.source,
                 prefix=self.prefix,
                 state_directory=self.state,
                 service_unit=self.unit,
+                service_user=service_user,
             ),
             systemd=systemd or FakeSystemd(),
             minimum_free_bytes=0,
             settle_seconds=0,
             now=lambda: "2026-08-02T12:00:00+00:00",
         )
+
+    def test_rendered_unit_runs_as_the_chosen_user_and_group(self):
+        unit = self._deployer(service_user="alice_1-b")._render_unit(self.source)
+        lines = unit.decode("utf-8").splitlines()
+        self.assertIn("User=alice_1-b", lines)
+        self.assertIn("Group=alice_1-b", lines)
+        self.assertNotIn("scscott", unit.decode("utf-8"))
+
+    def test_unsafe_service_users_are_refused(self):
+        for user in ("", "root", "bad name", "bad\nname", "Upper", "1abc", "a" * 33):
+            with self.subTest(user=user):
+                with self.assertRaises(DeploymentError):
+                    self._deployer(service_user=user)._render_unit(self.source)
+
+    def test_deploy_script_defaults_service_user_from_sudo_user(self):
+        import importlib.util
+
+        script = Path(__file__).resolve().parents[1] / "scripts" / "deploy_release.py"
+        spec = importlib.util.spec_from_file_location("deploy_release_script", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with mock.patch.dict(os.environ, {"SUDO_USER": "carol"}):
+            self.assertEqual(module.parser().parse_args([]).service_user, "carol")
+            self.assertEqual(
+                module.parser().parse_args(["--service-user", "dave"]).service_user,
+                "dave",
+            )
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(module.parser().parse_args([]).service_user)
 
     def _legacy_install(self):
         self.prefix.mkdir(parents=True, exist_ok=True)
