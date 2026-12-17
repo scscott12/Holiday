@@ -9,7 +9,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 
@@ -407,6 +407,53 @@ class StreamingReply(Iterator[str]):
         return self._result
 
 
+class FixedReply(Iterator[str]):
+    """Fixed text delivered as phrases, with no model request."""
+
+    def __init__(
+        self,
+        text: str,
+        chunker: PhraseChunker,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.started_at = clock()
+        self._phrases = [*chunker.feed(text), *chunker.finish()]
+        self._index = 0
+        self._result = ReplyResult(
+            text=text,
+            metrics=ReplyMetrics(
+                first_token_seconds=0.0,
+                first_phrase_seconds=0.0,
+                total_seconds=0.0,
+                chunks_received=0,
+                phrases_emitted=len(self._phrases),
+            ),
+        )
+
+    def __iter__(self) -> FixedReply:
+        return self
+
+    def __next__(self) -> str:
+        if self._index >= len(self._phrases):
+            raise StopIteration
+        phrase = self._phrases[self._index]
+        self._index += 1
+        return phrase
+
+    @property
+    def result(self) -> ReplyResult:
+        return self._result
+
+    def cancel(self) -> None:
+        if self._index < len(self._phrases):
+            self._result = replace(
+                self._result, metrics=replace(self._result.metrics, interrupted=True)
+            )
+
+    def wait(self, timeout: float | None = None) -> ReplyResult:
+        return self._result
+
+
 # Keywords that indicate self-harm or acute distress.
 # When these appear in visitor input the skeleton returns a safe reply
 # rather than forwarding the text to the model.
@@ -494,7 +541,15 @@ class OllamaStreamingClient:
         prompt: str,
         stop_event: threading.Event | None = None,
         history: Iterable[dict[str, str]] | None = None,
-    ) -> StreamingReply:
+    ) -> StreamingReply | FixedReply:
+        raw = str(prompt).strip()
+        chunker = PhraseChunker(
+            minimum_chars=self.minimum_phrase_chars,
+            soft_chars=self.soft_phrase_chars,
+            maximum_chars=self.maximum_phrase_chars,
+        )
+        if check_safety(raw):
+            return FixedReply(self.safety_reply, chunker, self.clock)
         messages: list[dict[str, str]] = []
         if self.system_prompt.strip():
             messages.append({"role": "system", "content": self.system_prompt.strip()})
@@ -504,12 +559,7 @@ class OllamaStreamingClient:
             if role in {"user", "assistant"} and content:
                 messages.append({"role": role, "content": content})
         # Wrap visitor input in XML-like tags to separate it from instructions.
-        raw = str(prompt).strip()
-        if check_safety(raw):
-            safe = self.safety_reply
-            content = f"<user_input>{raw}</user_input>\n\n-- SAFETY REPLACEMENT: {safe}"
-        else:
-            content = f"<user_input>{raw}</user_input>"
+        content = f"<user_input>{raw}</user_input>"
         messages.append({"role": "user", "content": content})
 
         payload = {
@@ -525,11 +575,7 @@ class OllamaStreamingClient:
             payload=payload,
             timeout=self.timeout,
             stop_event=stop_event,
-            chunker=PhraseChunker(
-                minimum_chars=self.minimum_phrase_chars,
-                soft_chars=self.soft_phrase_chars,
-                maximum_chars=self.maximum_phrase_chars,
-            ),
+            chunker=chunker,
             clock=self.clock,
             blocked_reply=self.blocked_reply,
         )

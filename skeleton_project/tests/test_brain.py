@@ -296,6 +296,35 @@ class OllamaStreamingClientTests(unittest.TestCase):
         ])
         self.assertEqual(self.response.iter_line_kwargs[0]["chunk_size"], 1)
 
+    def test_self_harm_prompt_gets_fixed_safety_reply_without_model_call(self):
+        client = self.make_client([])
+
+        reply = client.start_reply("I want to die")
+        phrases = list(reply)
+
+        self.assertEqual(self.http.calls, [])
+        self.assertEqual(" ".join(phrases), client.safety_reply)
+        self.assertEqual(reply.result.text, client.safety_reply)
+        self.assertIsNone(reply.result.error)
+        self.assertEqual(reply.result.metrics.phrases_emitted, len(phrases))
+        self.assertFalse(reply.result.metrics.interrupted)
+        self.assertIs(reply.wait(), reply.result)
+
+    def test_cancelled_fixed_reply_is_marked_interrupted(self):
+        client = self.make_client([])
+
+        reply = client.start_reply("kill myself")
+        reply.cancel()
+
+        self.assertTrue(reply.result.metrics.interrupted)
+
+    def test_normal_prompt_still_posts_to_model(self):
+        client = self.make_client([{"message": {"content": "Ahoy there!"}, "done": True}])
+
+        list(client.start_reply("Hello"))
+
+        self.assertEqual(len(self.http.calls), 1)
+
     def test_server_error_is_exposed_without_crashing_consumer(self):
         client = self.make_client([{"error": "model unavailable", "done": True}])
 
@@ -590,24 +619,6 @@ class SafetyCheckTests(unittest.TestCase):
         content = http.calls[0][1]["json"]["messages"][-1]["content"]
         self.assertTrue(content.startswith("<user_input>"))
         self.assertTrue(content.endswith("</user_input>"))
-
-    def test_dangerous_input_includes_safety_marker(self):
-        response = FakeResponse([{"message": {"content": "OK"}, "done": True}])
-        http = FakeHttp(response)
-        client = OllamaStreamingClient(
-            http_client=http,
-            url="http://ollama/api/chat",
-            model="tiny",
-            system_prompt="Be brief.",
-            keep_alive="24h",
-            options={},
-        )
-
-        client.start_reply("I want to kill myself")
-
-        content = http.calls[0][1]["json"]["messages"][-1]["content"]
-        self.assertIn("<user_input>I want to kill myself</user_input>", content)
-        self.assertIn("-- SAFETY REPLACEMENT:", content)
 
 
 if __name__ == "__main__":
