@@ -10,4 +10,10 @@ Never write MQTT credentials, hostnames, tokens or other settings into code, tes
 
 ## Tests
 
-From `skeleton_project/`: `python3 -m unittest discover -s tests`.
+The factory checks every change with this exact command, from the repository root:
+
+```
+sh -c python3 -m venv .venv && .venv/bin/pip install -q -r skeleton_project/requirements-ci.txt && cd skeleton_project && ../.venv/bin/python -m unittest discover -s tests
+```
+
+Run it, or the same steps, before you finish. The short form, from `skeleton_project/` once the venv exists, is `../.venv/bin/python -m unittest discover -s tests`.
