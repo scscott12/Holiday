@@ -32,7 +32,8 @@ variable is private to the Pi unless marked "non-secret". Values live in the sys
 
 - Hardware: `PCA_FREQ`, `JAW_CH`, `EYES_CH`, `JAW_MIN_US`, `JAW_MAX_US`, `JAW_REST_FRAC`, `JAW_MAX_FRAC`,
   `EYES_IDLE_FRAC`, `EYES_LISTEN_FRAC`, `EYES_SPEAK_FRAC`, `EYES_INVERT`, `PIR_PIN`, `MOTION_HOLD_SEC`,
-  `MOTION_COOLDOWN_SEC`.
+  `MOTION_COOLDOWN_SEC`, `EMPTY_VISIT_BACKOFF_MAX_SEC` (300; cap in seconds on the growing motion cooldown after
+  visits with no conversation).
 - Audio: `AUDIO_INPUT_DEVICE`, `AUDIO_OUTPUT_DEVICE`, `AUDIO_OUTPUT_SAMPLE_RATE`, `TTS_FRAME_MS`,
   `TTS_CANNED_CACHE`, `VOLUME`, `VOSK_RATE`, `SD_BLOCKSIZE`, `ENERGY_GATE`, `MIN_TEXT_LEN`, `PREROLL_SEC`,
   `NO_SPEECH_TIMEOUT`, `SPEECH_START_TIMEOUT`, `MIN_VOICED_SEC`, `END_SILENCE_SEC`, `MAX_UTTERANCE_SEC`.
@@ -41,6 +42,9 @@ variable is private to the Pi unless marked "non-secret". Values live in the sys
   `BARGE_IN_CAPTURE_RATE`, `BARGE_IN_REQUIRE_WAKE_WORD`.
 - Idle life: `IDLE_LIFE_ENABLED`, `IDLE_LIFE_MIN_SEC`, `IDLE_LIFE_MAX_SEC`, `IDLE_MUTTER_CHANCE`,
   `IDLE_EYE_PULSE_FRAC`, `IDLE_EYE_PULSE_MS`, `IDLE_JAW_TWITCH_FRAC`, `IDLE_JAW_TWITCH_MS`.
+- Say and transcript: `SAY_MIN_INTERVAL_SEC` (2.0; minimum seconds between accepted say commands),
+  `TRANSCRIPT_PUBLISH` (off by default; set 1/true/yes/on to publish visit transcripts over MQTT, so treat it as
+  private-data-bearing).
 - Content: `SCENES_ENABLED`, `SCENE_MAX_SECONDS`, `PERSONALITIES_ENABLED`, `PERSONALITY`, `CONTENT_RELOAD_ENABLED`,
   `PERSIST_SETTINGS_ENABLED`, `MAINTENANCE_MODE`.
 - Journal: `EVENT_JOURNAL_ENABLED`, `EVENT_JOURNAL_MAX_ENTRIES` (128, 16-512), `EVENT_JOURNAL_RECENT_ENTRIES` (20, 1-50).
